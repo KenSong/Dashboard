@@ -1,5 +1,4 @@
 import html
-import urllib.parse
 import warnings
 from pathlib import Path
 
@@ -8,21 +7,6 @@ warnings.filterwarnings("ignore", category=UserWarning, module="openpyxl")
 import pandas as pd
 import plotly.express as px
 import streamlit as st
-
-# --------------------------
-# 报告页面单独处理
-# --------------------------
-report_param = st.query_params.get("report_path")
-if report_param:
-    decoded_path = urllib.parse.unquote(report_param)
-    if Path(decoded_path).exists():
-        with open(decoded_path, "r", encoding="utf-8") as f:
-            report_content = f.read()
-        st.set_page_config(page_title="618报告", page_icon="📊", layout="wide")
-        st.markdown(report_content, unsafe_allow_html=True)
-    else:
-        st.error("报告文件不存在")
-    st.stop()
 
 # Streamlit 要求尽早调用 set_page_config
 st.set_page_config(
@@ -177,41 +161,6 @@ if date_list:
         min_date = valid_dates[0][1].date()
         max_date = valid_dates[-1][1].date()
         
-        # 618日期范围
-        start_date_618 = pd.to_datetime("2026-05-13").date()
-        end_date_618 = pd.to_datetime("2026-06-20").date()
-        
-        # 添加618数据和618报告链接（并排显示）
-        col_btn1, col_btn2 = st.sidebar.columns(2)
-        with col_btn1:
-            st.markdown(f'<a href="/?show_618_data=true" target="_self">📊 618数据</a>', unsafe_allow_html=True)
-        with col_btn2:
-            report_url = str(Path(__file__).resolve().parent / "618完成百分比报告.md")
-            encoded_url = urllib.parse.quote(report_url)
-            st.markdown(f'<a href="/?report_path={encoded_url}" target="_blank">📄 618报告</a>', unsafe_allow_html=True)
-
-        # 处理618数据点击
-        if st.query_params.get("show_618_data") == "true":
-            st.session_state["date_range_selector"] = (start_date_618, end_date_618)
-            st.session_state["is_618_mode"] = True
-            st.session_state["user_manually_selected_date"] = True
-            # 移除URL参数以避免重复执行
-            st.query_params.clear()
-            st.rerun()
-
-        # 显示618报告内容（通过URL参数传递）
-        report_param = st.query_params.get("report_path")
-        if report_param:
-            decoded_path = urllib.parse.unquote(report_param)
-            if Path(decoded_path).exists():
-                with open(decoded_path, "r", encoding="utf-8") as f:
-                    report_content = f.read()
-                st.markdown(report_content, unsafe_allow_html=True)
-        
-        # 初始化用户是否手动选择日期范围的标志
-        if "user_manually_selected_date" not in st.session_state:
-            st.session_state["user_manually_selected_date"] = False
-        
         # 计算默认日期范围：起始日固定为10月10日，结束日为数据中的最新日期
         # （每次都重新计算，确保数据更新后能显示最新日期；若数据起始晚于10月10日则回退为数据起始日）
         default_start_date = pd.to_datetime("2026-10-10").date()
@@ -231,28 +180,11 @@ if date_list:
             key="date_range_selector"
         )
         
-        # 保存原始的日期范围值
-        original_date_range = date_range
-        
         # 规范化：st.date_input 在起止日期相同时可能返回单个 date 对象，需转为 (date, date)
         if not isinstance(date_range, tuple):
             date_range = (date_range, date_range)
         elif len(date_range) == 1:
             date_range = (date_range[0], date_range[0])
-        
-        # 检测用户是否手动修改了日期范围（使用原始值进行比较）
-        if isinstance(original_date_range, tuple) and len(original_date_range) == 2:
-            if original_date_range != (default_start_date, default_end_date):
-                st.session_state["user_manually_selected_date"] = True
-            else:
-                st.session_state["user_manually_selected_date"] = False
-        
-        # 检查是否在618模式
-        is_618_mode = st.session_state.get("is_618_mode", False)
-        # 如果日期范围不是618日期范围，退出618模式
-        if date_range != (start_date_618, end_date_618):
-            st.session_state["is_618_mode"] = False
-            is_618_mode = False
         
         # 处理日期范围选择
         if isinstance(date_range, tuple) and len(date_range) == 2:
@@ -440,63 +372,6 @@ df_amount_scope = df_filtered
 
 total_amount = df_amount_scope["成交金额"].sum()
 
-total_goal = df_filtered["目标金额"].sum()
-achievement_rate = (total_amount / total_goal * 100) if total_goal > 0 else 0
-
-# 双11时间进度：时间范围 10月10日 至 11月11日（含首尾，共33天）
-# "当前时间"不取系统时钟，而取数据中最新日期（与页面"数据最后日期"同口径）
-promo_start_date = pd.Timestamp("2026-10-10").date()
-promo_end_date = pd.Timestamp("2026-11-11").date()
-total_days = (promo_end_date - promo_start_date).days + 1  # 含首尾：33天
-_latest_parsed = pd.to_datetime(df_all["日期"].astype(str).str.strip(), errors="coerce")
-_current_date = _latest_parsed.max().date() if pd.notna(_latest_parsed.max()) else promo_start_date
-elapsed_days = (_current_date - promo_start_date).days + 1  # 含10/10当天，如10/11为2天
-elapsed_days = min(max(elapsed_days, 0), total_days)
-time_progress = elapsed_days / total_days * 100.0
-
-# 双11总目标（万元）：按部门选择取对应目标；「全部」为三个部门目标之和
-double11_goals = {
-    "低温": 5090.0,
-    "常温": 6148.0,
-    "奶粉": 837.0,
-}
-if selected_dept_radio == "全部":
-    double11_goal = sum(double11_goals.values())  # 5090+6148+837=12075
-else:
-    double11_goal = double11_goals.get(selected_dept_radio, 0.0)
-# 分子与「成交金额合计（万元）」卡片展示的 total_amount 完全一致
-goal_progress = (total_amount / double11_goal * 100.0) if double11_goal > 0 else 0.0
-
-# 同比增长：本期金额与去年同期（result_2025.csv，按月-日匹配，同部门/平台筛选）对比
-yoy_growth = None
-last_year_amount = 0.0
-if RESULT_2025_CSV.is_file():
-    _df_2025 = load_result_2025_csv(str(RESULT_2025_CSV), RESULT_2025_CSV.stat().st_mtime)
-    if not _df_2025.empty:
-        _f25 = _df_2025.copy()
-        if selected_dept:
-            _f25 = _f25[_f25["部门"].isin(selected_dept)]
-        if selected_plat:
-            _f25 = _f25[_f25["平台"].isin(selected_plat)]
-        # 本期金额口径内的月-日集合
-        _scope_dates = pd.to_datetime(
-            df_amount_scope["日期"].astype(str).str.strip(), errors="coerce"
-        ).dropna()
-        _scope_month_days = set(_scope_dates.dt.strftime("%m-%d"))
-        last_year_amount = _f25[_f25["_月日"].isin(_scope_month_days)]["成交金额"].sum()
-        if last_year_amount > 0:
-            yoy_growth = (total_amount - last_year_amount) / last_year_amount * 100.0
-
-# 同比展示文本：负数由 f-string 自动带负号，正数不带加号；无同期数据显示 —
-yoy_value_text = f"{yoy_growth:.1f}%" if yoy_growth is not None else "—"
-# 正负值配色：正红负绿（国内习惯）
-if yoy_growth is None:
-    yoy_value_style = "color:#333"
-elif yoy_growth >= 0:
-    yoy_value_style = "color:#f5222d"
-else:
-    yoy_value_style = "color:#52c41a"
-
 metric_html = """
 <style>
     .custom-metric-row {
@@ -512,10 +387,6 @@ metric_html = """
     }
     .metric-label { font-size: 14px; color: #666; margin-bottom: 8px; }
     .metric-value { font-size: 24px; font-weight: bold; color: #333; }
-    .metric-sub { font-size: 12px; color: #999; margin-top: 6px; }
-    .progress-bar { background: #eee; border-radius: 4px; height: 8px; margin-top: 10px; overflow: hidden; }
-    .progress-fill { background: #ff4d4f; height: 100%; border-radius: 4px; }
-    .progress-fill-goal { background: #52c41a; height: 100%; border-radius: 4px; }
 </style>
 """
 st.markdown(metric_html, unsafe_allow_html=True)
@@ -525,20 +396,6 @@ st.markdown(
     f"<div class='custom-metric-row'>"
     f"<div class='custom-metric'><div class='metric-label'>💰 成交金额合计（万元）</div>"
     f"<div class='metric-value'>{total_amount:,.2f}</div></div>"
-    f"<div class='custom-metric'><div class='metric-label'>⏰ 双11时间进度</div>"
-    f"<div class='metric-value'>{time_progress:.1f}%</div>"
-    f"<div class='progress-bar'><div class='progress-fill' style='width:{time_progress:.1f}%'></div></div>"
-    f"<div class='metric-sub'>已过 {elapsed_days} 天 / 共 {total_days} 天（截至 {_current_date.month}/{_current_date.day}）</div>"
-    f"</div>"
-    f"<div class='custom-metric'><div class='metric-label'>🎯 双11总目标完成进度</div>"
-    f"<div class='metric-value'>{goal_progress:.1f}%</div>"
-    f"<div class='progress-bar'><div class='progress-fill-goal' style='width:{goal_progress:.1f}%'></div></div>"
-    f"<div class='metric-sub'>已完成 {total_amount:,.0f} 万 / 目标 {double11_goal:,.0f} 万</div>"
-    f"</div>"
-    f"<div class='custom-metric'><div class='metric-label'>📈 同比增长</div>"
-    f"<div class='metric-value' style='{yoy_value_style}'>{yoy_value_text}</div>"
-    f"<div class='metric-sub'>本期 {total_amount:,.0f} 万 / 去年 {last_year_amount:,.0f} 万</div>"
-    f"</div>"
     f"</div>",
     unsafe_allow_html=True,
 )
@@ -561,6 +418,8 @@ if not _trend.empty:
     
     # 只显示有数据的日期，不生成连续日期序列
     trend_sum_full = trend_sum.sort_values("_日期")
+    # 趋势图只展示最近 10 天
+    trend_sum_full = trend_sum_full.tail(10)
     
     # 判断当前筛选范围内是否有目标金额数据
     _has_goal = trend_sum_full["目标金额"].sum() > 0
